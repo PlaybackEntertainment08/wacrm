@@ -25,6 +25,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Crown,
   Loader2,
   Mail,
@@ -60,6 +61,7 @@ import { RequireRole } from '@/components/auth/require-role';
 import { useAuth } from '@/hooks/use-auth';
 import type { AccountRole } from '@/lib/auth/roles';
 import { InviteMemberDialog } from './invite-member-dialog';
+import { TransferOwnershipDialog } from './transfer-ownership-dialog';
 
 interface Member {
   user_id: string;
@@ -139,13 +141,14 @@ function fmtExpiresIn(iso: string): string {
 }
 
 export function MembersTab() {
-  const { user, canManageMembers } = useAuth();
+  const { user, canManageMembers, refreshProfile } = useAuth();
 
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [removingMember, setRemovingMember] = useState<Member | null>(null);
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(
     null,
@@ -265,6 +268,16 @@ export function MembersTab() {
     }
   }
 
+  // After a transfer the caller is no longer the owner. Refresh the
+  // auth profile so `isOwner` / `canEditSettings` flip everywhere
+  // (sidebar chip, this tab's owner-only controls), then reload the
+  // roster so the new owner's Crown chip and the demoted self-row
+  // render correctly.
+  const handleTransferred = useCallback(async () => {
+    await refreshProfile();
+    await loadEverything();
+  }, [refreshProfile, loadEverything]);
+
   async function handleRevoke(invite: Invitation) {
     try {
       const res = await fetch(`/api/account/invitations/${invite.id}`, {
@@ -302,15 +315,30 @@ export function MembersTab() {
             teammate can do.
           </p>
         </div>
-        <RequireRole min="admin">
-          <Button
-            onClick={() => setInviteOpen(true)}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground"
-          >
-            <Plus className="size-4" />
-            Invite member
-          </Button>
-        </RequireRole>
+        <div className="flex items-center gap-2">
+          {/* Transfer ownership is owner-only — a stricter gate than the
+              admin+ invite button beside it. Outline styling keeps it
+              visually secondary to the primary "Invite member" CTA. */}
+          <RequireRole min="owner">
+            <Button
+              variant="outline"
+              onClick={() => setTransferOpen(true)}
+              className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 hover:border-amber-500/60 hover:text-amber-200"
+            >
+              <ArrowLeftRight className="size-4" />
+              Transfer ownership
+            </Button>
+          </RequireRole>
+          <RequireRole min="admin">
+            <Button
+              onClick={() => setInviteOpen(true)}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              <Plus className="size-4" />
+              Invite member
+            </Button>
+          </RequireRole>
+        </div>
       </div>
 
       {/* Roster */}
@@ -536,6 +564,14 @@ export function MembersTab() {
         open={inviteOpen}
         onOpenChange={setInviteOpen}
         onCreated={loadEverything}
+      />
+
+      <TransferOwnershipDialog
+        open={transferOpen}
+        onOpenChange={setTransferOpen}
+        members={members}
+        currentUserId={user?.id}
+        onTransferred={handleTransferred}
       />
 
       <Dialog
